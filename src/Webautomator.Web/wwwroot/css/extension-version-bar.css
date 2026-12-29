@@ -1,0 +1,56 @@
+/*
+ * extension-version-bar.css — a red bar pinned to the bottom of every Panel page when the
+ * installed extension version differs from the one this portal ships.
+ *
+ * The modal in extension-gate.css only appears when the user clicks something; a user who does
+ * not click anything would never learn their extension is old. This bar is always visible so the
+ * mismatch is impossible to miss, without blocking the page.
+ */
+#da-ext-version-bar {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1085;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .65rem 1rem;
+  background: #ea5455;
+  color: #fff;
+  font-family: Vazirmatn, Tahoma, sans-serif;
+  font-size: .9rem;
+  line-height: 1.7;
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, .18);
+}
+#da-ext-version-bar[hidden] { display: none !important; }
+#da-ext-version-bar .da-ext-version-bar-text { flex: 1 1 260px; }
+#da-ext-version-bar .da-ext-version-bar-text strong { font-weight: 700; }
+#da-ext-version-bar .da-ext-version-bar-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+#da-ext-version-bar .da-ext-version-bar-btn {
+  border: 0;
+  border-radius: 8px;
+  padding: .4rem .8rem;
+  font-family: inherit;
+  font-size: .82rem;
+  cursor: pointer;
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+}
+#da-ext-version-bar .da-ext-version-bar-btn:hover { background: rgba(255, 255, 255, .3); }
+#da-ext-version-bar .da-ext-version-bar-btn-primary { background: #fff; color: #ea5455; font-weight: 700; }
+#da-ext-version-bar .da-ext-version-bar-btn-primary:hover { background: #fdecea; }
+#da-ext-version-bar .da-ext-version-bar-dismiss {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, .8);
+  cursor: pointer;
+  font-size: 1.2rem;
+  line-height: 1;
+  padding: 0 .25rem;
+}
+#da-ext-version-bar .da-ext-version-bar-dismiss:hover { color: #fff; }
+@media (max-width: 640px) {
+  #da-ext-version-bar .da-ext-version-bar-actions { width: 100%; }
+  #da-ext-version-bar .da-ext-version-bar-btn { flex: 1 1 auto; text-align: center; }
+}

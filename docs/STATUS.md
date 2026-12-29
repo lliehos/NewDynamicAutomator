@@ -11,7 +11,7 @@
 
 | کلاینت | محل نسخه | اثر تغییر |
 |--------|-----------|-----------|
-| افزونهٔ گلوبال | `extension-global/manifest.json` → `version` | مهر نسخه در اجرا (`playerDevStamp`) و تشخیص نسخهٔ کهنه |
+| افزونهٔ گلوبال | `extension-global/manifest.json` → `version` | مهر نسخه در اجرا (`playerDevContentStamp`) و تشخیص نسخهٔ کهنه/نوار قرمز پنل |
 | افزونهٔ Smart Recorder | `extension-smart-recorder/manifest.json` → `version` | همان قاعده برای آن افزونه |
 | پلیر ویندوزی | `src/Webautomator.Player/Webautomator.Player.csproj` → `<Version>` | نسخه از اسمبلیِ منتشرشده خوانده می‌شود و در `desktop/version.txt`، پاسخ `/desktop/version` و نام فایل دانلود (`webautomator-player-<version>.zip`) می‌نشیند |
 
@@ -68,6 +68,11 @@
 - **کاتالوگ زنده:** نوتیف به مالک/share؛ ادمین با `JoinAdminCatalog` همهٔ `taskChanged` / `sourceChanged` / `playState` را می‌بیند (نوع تغییر + چشمک اجرا)
 - **ادمین منابع:** مشاهده دیتا + دانلود اکسل از `/Admin/Sources`
 - **افزونه‌ها:** `extension-global` + `extension-smart-recorder`؛ مسیر: `%LocalAppData%\webautomator\extension-*`
+- **به‌روزرسانی افزونه فقط روی تغییر واقعی محتوا (۲.۵.۶۸):** `stamp` سرور `BootId` داشت و با
+  هر ری‌استارت سرور عوض می‌شد → افزونه هر بار reload می‌کرد. حالا `contentStamp` (بدون BootId)
+  مقایسه می‌شود؛ ری‌استارت سرور reload نمی‌دهد. در پنل هم نوار قرمز پایین صفحه
+  (`#da-ext-version-bar`) هر تفاوت نسخهٔ نصب‌شده با نسخهٔ بستهٔ پنل را همیشه نشان می‌دهد.
+  جزئیات: `docs/play-engine-logic.md` ۱.۲۴.
 - **پیوند افزونه↔سرور (۲.۵.۰):** اثر انگشت سرور (`/extension/fingerprint`) + `webautomator-binding.json`؛ هر افزونه فقط با پنل خودش کار می‌کند.
 - **آیکون برند افزونه:** `icons/icon16|32|48|128.png` از آیکون برند ساخته می‌شود و منبع باید **PNG واقعی** باشد. اگر فایل JPEG با پسوند `.png` داده شود، آنتی‌ویروس سازمانی نوشتن را بلاک می‌کند و آیکون خراب (پرِ صفر) می‌ماند؛ حالا منبع غیر-PNG رد می‌شود و آیکون‌های خود افزونه دست‌نخورده می‌مانند.
 - **گواهی داخلی و اتصال افزونه (۲.۵.۱۲):** افزونه برای تأیید هویت سرور `/extension/fingerprint` را `fetch` می‌کند و کلیک روی «Proceed» هشدار گواهی مرورگر فقط روی بارگذاری خود صفحه اثر دارد، نه روی درخواست افزونه — پس با CA داخلی، گواهی **ریشه** باید در Trusted Root کلاینت‌ها نصب باشد (جزئیات: `docs/setup-guide.md` بخش ۷.۷).

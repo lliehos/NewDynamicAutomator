@@ -310,6 +310,77 @@
     modal.hidden = true;
   }
 
+  /**
+   * Role order the bottom bar checks: player first (the one that runs processes), then recorder,
+   * selector, smart. The bar shows the first mismatch in this order — one red bar is enough to be
+   * impossible to miss, and the modal still names the exact role when a click hits it.
+   */
+  const BAR_ROLES = ["player", "recorder", "selector", "smart"];
+
+  /** All installed/required version pairs that differ, in priority order. */
+  function staleRoles(data) {
+    const out = [];
+    for (const role of BAR_ROLES) {
+      if (hasRole(role) && versionIsStale(data, role)) out.push(role);
+    }
+    return out;
+  }
+
+  function ensureVersionBar() {
+    let bar = document.getElementById("da-ext-version-bar");
+    if (bar) return bar;
+    bar = document.createElement("div");
+    bar.id = "da-ext-version-bar";
+    bar.setAttribute("role", "alert");
+    bar.hidden = true;
+    bar.innerHTML = '<div class="da-ext-version-bar-text"></div>'
+      + '<div class="da-ext-version-bar-actions">'
+      + '<button type="button" class="da-ext-version-bar-btn da-ext-version-bar-btn-primary" id="da-ext-version-bar-action"></button>'
+      + '<button type="button" class="da-ext-version-bar-btn" id="da-ext-version-bar-recheck"></button>'
+      + '<button type="button" class="da-ext-version-bar-dismiss" id="da-ext-version-bar-dismiss" aria-label="×">×</button>'
+      + '</div>';
+    document.body.appendChild(bar);
+    // The action goes straight to the install page: that is where the user sees the download
+    // links/instructions for the mismatched package.
+    bar.querySelector("#da-ext-version-bar-action")?.addEventListener("click", () => {
+      window.location.href = "/Panel/Extension/Install";
+    });
+    bar.querySelector("#da-ext-version-bar-recheck")?.addEventListener("click", () => {
+      refreshVersionBar(true).catch(() => {});
+    });
+    bar.querySelector("#da-ext-version-bar-dismiss")?.addEventListener("click", () => {
+      // Hide for this page view; reappears on the next page load if still mismatched.
+      bar.hidden = true;
+    });
+    return bar;
+  }
+
+  /** Recompute versions and show/hide the red bottom bar. `forceCheck` refetches the package map. */
+  async function refreshVersionBar(forceCheck) {
+    if (forceCheck) pathsCache = null;
+    const data = await ensureInstallPaths();
+    const bar = ensureVersionBar();
+    const stale = staleRoles(data);
+    if (!stale.length) {
+      bar.hidden = true;
+      return;
+    }
+    const role = stale[0];
+    const have = installedVersion(role);
+    const need = requiredVersion(data, role);
+    const textEl = bar.querySelector(".da-ext-version-bar-text");
+    if (textEl) {
+      textEl.textContent = t("panel.extVersionBar", { have, need });
+    }
+    const actionEl = bar.querySelector("#da-ext-version-bar-action");
+    if (actionEl) actionEl.textContent = t("panel.extVersionBarAction");
+    const recheckEl = bar.querySelector("#da-ext-version-bar-recheck");
+    if (recheckEl) recheckEl.textContent = t("panel.extRecheck");
+    const dismissEl = bar.querySelector("#da-ext-version-bar-dismiss");
+    if (dismissEl) dismissEl.setAttribute("aria-label", t("panel.extVersionBarDismiss"));
+    bar.hidden = false;
+  }
+
   async function showGate(role, reason) {
     activeRole = normalizeRole(role);
     modal.dataset.role = activeRole;
@@ -604,6 +675,13 @@
     if (ev.detail?.role) activeRole = normalizeRole(ev.detail.role);
     check();
   });
+  // The handshake can land after this script ran; re-evaluate the bar when a role becomes ready.
+  for (const evt of [
+    "da-recorder-ready", "da-player-ready", "da-selector-ready", "da-smart-ready", "da-extension-ready"
+  ]) {
+    window.addEventListener(evt, () => { refreshVersionBar().catch(() => {}); });
+  }
+  document.addEventListener("da:locale", () => { refreshVersionBar().catch(() => {}); });
 
   document.getElementById("da-ext-recheck")?.addEventListener("click", check);
   document.getElementById("da-ext-dismiss")?.addEventListener("click", dismiss);
@@ -619,4 +697,8 @@
   hideGate();
   ensureInstallPaths();
   promptSelectorIfMissing();
+  // Red bottom bar: always visible when any installed extension's version differs from the portal's.
+  // Runs after the cache is warm and re-runs whenever the content-script handshake arrives (the
+  // extension may finish marking the page after this script runs).
+  refreshVersionBar().catch(() => {});
 })();

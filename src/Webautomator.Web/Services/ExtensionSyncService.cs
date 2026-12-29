@@ -330,12 +330,34 @@ public sealed class ExtensionSyncService : IHostedService, IDisposable
     public StampInfo GetStamp(string role, bool syncFirst = true)
     {
         var pkg = ResolveRole(role);
+        var contentStamp = pkg.SyncedContentStamp;
         if (syncFirst)
+        {
             SyncRole(pkg.Role, "stamp");
+            contentStamp = pkg.SyncedContentStamp;
+        }
         else if (string.IsNullOrEmpty(pkg.LastStamp))
-            pkg.LastStamp = $"{BootId}:{ComputeContentStamp(Directory.Exists(pkg.InstallPath) ? pkg.InstallPath : (pkg.SourcePath ?? pkg.InstallPath))}";
+        {
+            contentStamp = ComputeContentStamp(Directory.Exists(pkg.InstallPath) ? pkg.InstallPath : (pkg.SourcePath ?? pkg.InstallPath));
+            pkg.LastStamp = $"{BootId}:{contentStamp}";
+            pkg.SyncedContentStamp = contentStamp;
+        }
+        if (string.IsNullOrEmpty(contentStamp) && !string.IsNullOrEmpty(pkg.LastStamp))
+        {
+            // LastStamp is "{BootId}:{contentStamp}"; recover the content half so an older
+            // package state (SyncedContentStamp not filled in) still carries a boot-safe value.
+            var sep = pkg.LastStamp.IndexOf(':');
+            contentStamp = sep >= 0 ? pkg.LastStamp[(sep + 1)..] : pkg.LastStamp;
+        }
 
-        return new StampInfo(pkg.LastStamp, BootId, ReadManifestVersion(pkg.InstallPath), pkg.InstallPath, pkg.SourcePath, pkg.Role);
+        return new StampInfo(
+            pkg.LastStamp,
+            BootId,
+            contentStamp,
+            ReadManifestVersion(pkg.InstallPath),
+            pkg.InstallPath,
+            pkg.SourcePath,
+            pkg.Role);
     }
 
     public object InstallPathsPayload(object? branding = null)
@@ -669,8 +691,14 @@ public sealed class ExtensionSyncService : IHostedService, IDisposable
         public string SyncedContentStamp { get; set; } = "";
     }
 
+    /// <summary>
+    /// Boot-safe content stamp (content only, no BootId): the same package keeps the same value
+    /// across server restarts, so a restart alone never looks like an extension change. Extensions
+    /// compare this (not <see cref="Stamp"/>, which embeds BootId) to decide whether a reload is
+    /// actually needed.
+    /// </summary>
     public readonly record struct SyncResult(bool Ok, string InstallPath, string? SourcePath, string Stamp, string? Error);
-    public readonly record struct StampInfo(string Stamp, string BootId, string Version, string InstallPath, string? SourcePath, string Role = RoleRecorder);
+    public readonly record struct StampInfo(string Stamp, string BootId, string ContentStamp, string Version, string InstallPath, string? SourcePath, string Role = RoleRecorder);
     public readonly record struct PackageSnapshot(
         bool Ok,
         string Role,

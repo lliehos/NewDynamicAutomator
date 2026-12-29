@@ -1,6 +1,6 @@
 # منطق افزونهٔ اجرا (Play Engine) — مستند رفتار واقعی کد
 
-> **نسخه سند:** 1.23 · **آخرین‌به‌روزرسانی:** 2026-12-29
+> **نسخه سند:** 1.24 · **آخرین‌به‌روزرسانی:** 2026-12-29
 > مرجع: `extension-global/player/engine.js` (تنها فایل موتور، ~۳۸۰۰ خط) و `extension-global/background.js`
 > هدف: ثبت **آنچه کد واقعاً انجام می‌دهد** (نه آنچه انتظار می‌رود) تا ایرادها را بتوان دقیق نشان داد.
 
@@ -57,9 +57,19 @@ background.js خط ۱:  importScripts("lib/branding.js", "player/engine.js", "bg
 ### `startPlayWithAutoReload` (background.js:1590)
 
 - `openNewTab` فقط وقتی روشن می‌شود که تب صریح نداشته باشیم و بررسی شرط نباشد.
-- اگر «مهر نسخهٔ افزونه» (`playerDevStamp`) عوض شده باشد: درخواست در `pendingPlayRequest` ذخیره و
+- اگر محتوای بستهٔ افزونه واقعاً عوض شده باشد: درخواست در `pendingPlayRequest` ذخیره و
   **افزونه reload می‌شود**؛ پس از برگشت با فلگ `resumePlayAfterReload` اجرا از سر گرفته می‌شود.
+- **مقایسهٔ boot-safe (`compareExtensionStamp`):** `stamp` سرور داخلش `BootId` دارد و با هر
+  ری‌استارت سرور عوض می‌شود؛ مقایسه روی آن «هر بار reload» می‌شد. پاسخ `dev-stamp` حالا
+  `contentStamp` هم دارد که فقط از فایل‌های بسته ساخته می‌شود و در ری‌استارت ثابت می‌ماند. افزونه
+  `playerDevContentStamp`/`devContentStamp` را نگه می‌دارد و reload را فقط وقتی می‌زند که
+  `contentStamp` واقعاً عوض شده باشد؛ `stamp` کامل فقط fallback سرورهای قدیمی است.
 - در حالت `conditionNodeId` هرگز reload نمی‌زند.
+- **نوار قرمز پنل:** در `extension-gate.js` (اسکریپت مشترک پنل، تزریق‌شده در `_Layout.cshtml` و
+  `Editor.cshtml`) نوار ثابت پایین صفحه (`#da-ext-version-bar`, `extension-version-bar.css`)
+  وقتی نسخهٔ افزونهٔ نصب‌شده با نسخهٔ بستهٔ پنل فرق کند نمایش داده می‌شود؛ دکمهٔ «به‌روزرسانی افزونه»
+  به `/Panel/Extension/Install` می‌رود. این نوار مستقل از مدال gate است، تا کاربر بلاک‌نشده هم
+  ناهماهنگی را ببیند.
 
 ---
 

@@ -2907,6 +2907,43 @@ const PLAYER_DEV_STAMP_FALLBACK_URLS = [
 ];
 
 /**
+ * Is a reload actually needed for this stamp response?
+ *
+ * `stamp` embeds the server's BootId, so it changes on every server restart even when no extension
+ * file did. Reloading on that was the "always updates" behaviour: a rebuild of the web app alone
+ * restarted the extension and (through `startPlayWithAutoReload`) interrupted the next play. The
+ * server now also answers `contentStamp`, which is computed from the package files only and is
+ * stable across restarts. We compare THAT when both sides carry one — a reload fires only when the
+ * extension content really changed or is missing. `stamp` stays a fallback for older servers.
+ *
+ * @returns {{ changed: boolean, nextStamp: string, nextContent: string }}
+ */
+function compareExtensionStamp(prevStamp, prevContent, data) {
+  const serverStamp = String(data?.stamp || "").trim();
+  const serverContent = String(data?.contentStamp || "").trim();
+  if (!serverStamp) return { changed: false, nextStamp: null, nextContent: null };
+  // First time we see this server: remember it, do not treat it as a change (nothing to reload from).
+  if (!prevStamp && !prevContent) {
+    return { changed: false, nextStamp: serverStamp, nextContent: serverContent || null };
+  }
+  // Content compare wins: restarting the server no longer flips the stamp.
+  if (serverContent && prevContent) {
+    return {
+      changed: serverContent !== prevContent,
+      nextStamp: serverStamp,
+      nextContent: serverContent
+    };
+  }
+  // Older server (no contentStamp) or older extension storage (no saved content): fall back to the
+  // full stamp. This is the previous behaviour, so nothing regresses on legacy endpoints.
+  return {
+    changed: !!prevStamp && prevStamp !== serverStamp,
+    nextStamp: serverStamp,
+    nextContent: serverContent || null
+  };
+}
+
+/**
  * Play: sync install folder; if code changed, respond first then reload & resume.
  * Never call chrome.runtime.reload() before sendResponse — that closes the channel.
  */
@@ -2983,18 +3020,22 @@ async function startPlayWithAutoReload(message, sender) {
   }
 
   const stampInfo = await fetchPlayerStamp({ forceSync: true });
-  const { playerDevStamp } = await chrome.storage.local.get("playerDevStamp");
+  const { playerDevStamp, playerDevContentStamp } = await chrome.storage.local.get([
+    "playerDevStamp", "playerDevContentStamp"
+  ]);
   const prev = playerDevStamp || null;
+  const stampCheck = compareExtensionStamp(prev, playerDevContentStamp || null, stampInfo);
 
-  if (stampInfo?.stamp) {
+  if (stampCheck.nextStamp) {
     await chrome.storage.local.set({
-      playerDevStamp: stampInfo.stamp,
-      portalBase: stampInfo.origin || undefined,
-      installPath: stampInfo.path || null
+      playerDevStamp: stampCheck.nextStamp,
+      playerDevContentStamp: stampCheck.nextContent,
+      portalBase: stampInfo?.origin || undefined,
+      installPath: stampInfo?.path || null
     });
   }
 
-  const needsReload = !!(prev && stampInfo?.stamp && prev !== stampInfo.stamp);
+  const needsReload = stampCheck.changed;
   if (!needsReload || hasExplicitTab || isConditionCheck) {
     if (hasExplicitTab || isConditionCheck) {
       console.info("[Webautomator Global] startPlay in tab", pendingPlay.tabId, {
@@ -3011,7 +3052,8 @@ async function startPlayWithAutoReload(message, sender) {
     pendingPlayAt: Date.now(),
     resumePlayAfterReload: true,
     pendingDevReload: false,
-    pendingDevStamp: null
+    pendingDevStamp: null,
+    pendingDevContentStamp: null
   });
 
   setTimeout(() => {
@@ -3067,6 +3109,8 @@ async function fetchPlayerStamp({ forceSync }) {
       try { origin = new URL(url).origin; } catch { /* keep */ }
       return {
         stamp: data.stamp,
+        // Boot-safe content stamp — see compareExtensionStamp. Absent on older servers.
+        contentStamp: data.contentStamp || "",
         version: data.version || "",
         path: data.path || null,
         origin
@@ -3287,8 +3331,10 @@ async function pollDevReload() {
 }
 
 async function pollDevReloadInner() {
-  const { recording, playing, pendingDevReload, pendingDevStamp } =
-    await chrome.storage.local.get(["recording", "playing", "pendingDevReload", "pendingDevStamp"]);
+  const { recording, playing, pendingDevReload, pendingDevStamp, pendingDevContentStamp } =
+    await chrome.storage.local.get([
+      "recording", "playing", "pendingDevReload", "pendingDevStamp", "pendingDevContentStamp"
+    ]);
 
   // Never tear down the service worker mid-record / mid-play (page refresh on target site is fine).
   if (recording || playing) {
@@ -3309,10 +3355,14 @@ async function pollDevReloadInner() {
   }
 
   if (pendingDevReload && pendingDevStamp) {
+    // Both stamps must move together, otherwise the next poll sees a content mismatch that was
+    // already applied and reloads again.
     await chrome.storage.local.set({
       devStamp: pendingDevStamp,
+      devContentStamp: pendingDevContentStamp || pendingDevStamp,
       pendingDevReload: false,
-      pendingDevStamp: null
+      pendingDevStamp: null,
+      pendingDevContentStamp: null
     });
     console.info("[DA] applying deferred extension reload (app open, idle)");
     chrome.runtime.reload();
@@ -3421,13 +3471,25 @@ async function detectDevStampChange({ queueOnly }) {
       if (!res.ok) continue;
       const data = await res.json();
       if (!data?.stamp) continue;
-      const { devStamp } = await chrome.storage.local.get("devStamp");
+      const { devStamp, devContentStamp } = await chrome.storage.local.get([
+        "devStamp", "devContentStamp"
+      ]);
       const origin = new URL(url).origin;
-      if (devStamp && devStamp !== data.stamp) {
+      // Compare the boot-safe content stamp when both sides have one: a server restart alone no
+      // longer triggers a reload, only a real change of the package files does.
+      const stampCheck = compareExtensionStamp(devStamp || null, devContentStamp || null, data);
+      if (stampCheck.nextStamp) {
+        await chrome.storage.local.set({
+          devStamp: stampCheck.nextStamp,
+          devContentStamp: stampCheck.nextContent
+        });
+      }
+      if (devStamp && stampCheck.changed) {
         if (queueOnly) {
           await chrome.storage.local.set({
             pendingDevReload: true,
-            pendingDevStamp: data.stamp,
+            pendingDevStamp: stampCheck.nextStamp,
+            pendingDevContentStamp: stampCheck.nextContent,
             portalBase: origin,
             installPath: data.path || null
           });
@@ -3435,9 +3497,9 @@ async function detectDevStampChange({ queueOnly }) {
           return;
         }
         await chrome.storage.local.set({
-          devStamp: data.stamp,
           pendingDevReload: false,
           pendingDevStamp: null,
+          pendingDevContentStamp: null,
           portalBase: origin,
           installPath: data.path || null
         });
@@ -3446,7 +3508,6 @@ async function detectDevStampChange({ queueOnly }) {
         return;
       }
       await chrome.storage.local.set({
-        devStamp: data.stamp,
         portalBase: origin,
         installPath: data.path || null
       });

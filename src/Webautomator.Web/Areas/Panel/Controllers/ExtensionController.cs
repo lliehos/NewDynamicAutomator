@@ -56,15 +56,18 @@ public class ExtensionController : Controller
             return Json(new
             {
                 stamp = combined,
+                // Boot-safe: identical across a server restart when no file changed. Extensions
+                // use this to tell a real version change from a restart.
+                contentStamp = $"{rec.ContentStamp}|{play.ContentStamp}|{sel.ContentStamp}|{smart.ContentStamp}",
                 bootId = ExtensionSyncService.BootId,
                 version = $"{rec.Version}+{play.Version}+{sel.Version}+{smart.Version}",
                 path = play.InstallPath,
                 source = play.SourcePath,
                 role = "combined",
-                recorder = new { stamp = rec.Stamp, version = rec.Version, path = rec.InstallPath },
-                player = new { stamp = play.Stamp, version = play.Version, path = play.InstallPath },
-                selector = new { stamp = sel.Stamp, version = sel.Version, path = sel.InstallPath },
-                smart = new { stamp = smart.Stamp, version = smart.Version, path = smart.InstallPath }
+                recorder = new { stamp = rec.Stamp, contentStamp = rec.ContentStamp, version = rec.Version, path = rec.InstallPath },
+                player = new { stamp = play.Stamp, contentStamp = play.ContentStamp, version = play.Version, path = play.InstallPath },
+                selector = new { stamp = sel.Stamp, contentStamp = sel.ContentStamp, version = sel.Version, path = sel.InstallPath },
+                smart = new { stamp = smart.Stamp, contentStamp = smart.ContentStamp, version = smart.Version, path = smart.InstallPath }
             });
         }
 
@@ -76,6 +79,7 @@ public class ExtensionController : Controller
         return Json(new
         {
             stamp = info.Stamp,
+            contentStamp = info.ContentStamp,
             bootId = info.BootId,
             version = info.Version,
             path = info.InstallPath,
