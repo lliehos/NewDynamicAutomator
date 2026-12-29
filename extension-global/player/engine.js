@@ -4829,6 +4829,12 @@ async function closeWindowTab(currentTabId, target, alias, step) {
   // that a CloseTab step had deliberately moved to a neighbour tab.
   expectedPlayTabCloses.add(victim.id);
   setTimeout(() => expectedPlayTabCloses.delete(victim.id), 10000);
+  // Same guard as Refresh: closing a tab whose page installed a beforeunload handler would raise
+  // the browser's native "Leave site?" dialog. Neutralised in the CURRENT document right before
+  // the tab is removed. Best-effort — a tab without a scriptable document is removed anyway.
+  try {
+    await callBackground({ type: "suppressUnloadConfirm", tabId: victim.id });
+  } catch { /* best-effort */ }
   await chrome.tabs.remove(victim.id);
   if (closedAliasKey) playTabs.delete(closedAliasKey);
   const continueId = victim.id === currentTabId ? (next ? next.id : null) : currentTabId;
@@ -4908,6 +4914,11 @@ function pressKeySelfContained(selector, key, info) {
 
 async function runHistoryStep(tabId, direction, step) {
   const dir = direction === "back" ? -1 : 1;
+  // Back/forward leaves the current document, so it can trigger the same native beforeunload
+  // "Leave site?" dialog as Refresh. Suppress it on the current document first.
+  try {
+    await callBackground({ type: "suppressUnloadConfirm", tabId });
+  } catch { /* best-effort */ }
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -4978,6 +4989,12 @@ async function runStep(tabId, taskId, step, runMode, graph, rowIndex) {
   // the step waits for the new document and honours the node's own wait switch (`waitForLoad` /
   // `waitMaxMs`): a step that reads the page right after a refresh must not race the reload.
   if (actionType === "Refresh") {
+    // Neutralise the page's own beforeunload guard in the CURRENT document first: without this the
+    // browser raises a native "Leave site?" dialog that script cannot answer (and a sync run would
+    // hang). The override is discarded together with the old document once the reload starts.
+    try {
+      await callBackground({ type: "suppressUnloadConfirm", tabId });
+    } catch { /* best-effort: a non-scriptable tab still reloads, and reload fails loudly below */ }
     try {
       await chrome.tabs.reload(tabId);
     } catch (err) {
@@ -4997,6 +5014,15 @@ async function runStep(tabId, taskId, step, runMode, graph, rowIndex) {
   }
 
   if (actionType === "GoToUrl") {
+    // Same guard as Refresh: navigating away raises the browser's native "Leave site?" dialog when
+    // the page installed a beforeunload handler, and script cannot answer it. Neutralise it in the
+    // CURRENT document before any of the three navigation routes below. Harmless on about:blank /
+    // chrome:// tabs — the helper simply reports ok:false and the navigation proceeds.
+    if (tabId != null) {
+      try {
+        await callBackground({ type: "suppressUnloadConfirm", tabId });
+      } catch { /* best-effort */ }
+    }
     let url = await resolveStepParamAsync(step, graph, rowIndex ?? 0, { preferUrl: true });
     const cst0 = step.contentSourceType || "";
     if (cst0 === "Memory" || cst0 === "Elements" || cst0 === "System" || cst0 === "DataSource") {
@@ -5030,6 +5056,9 @@ async function runStep(tabId, taskId, step, runMode, graph, rowIndex) {
         let existingTab = null;
         try { existingTab = await chrome.tabs.get(existing.id); } catch { existingTab = null; }
         if (existingTab) {
+          try {
+            await callBackground({ type: "suppressUnloadConfirm", tabId: existing.id });
+          } catch { /* best-effort */ }
           await chrome.tabs.update(existing.id, shouldSwitch ? { url, active: true } : { url });
           await waitTabComplete(existing.id, resolveNavigationWaitMs(step));
           await protectPlayTab(existing.id);
@@ -5077,6 +5106,9 @@ async function runStep(tabId, taskId, step, runMode, graph, rowIndex) {
       await armAlertDialogsIfNeeded(graph, tabId);
       appendPlayLog("info", `تب اجرا ساخته شد (#${tabId})`);
     }
+    try {
+      await callBackground({ type: "suppressUnloadConfirm", tabId });
+    } catch { /* best-effort */ }
     await chrome.tabs.update(tabId, { url });
     await waitTabComplete(tabId, resolveNavigationWaitMs(step));
     return { ok: true, tabId };

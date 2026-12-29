@@ -506,6 +506,11 @@ async function handleMessage(message, sender) {
       return WebautomatorAlerts.setAlertAnswer(message.tabId, message.alertType, message.alertPromptText);
     case "readAlertResult":
       return WebautomatorAlerts.readAlertResult(message.tabId);
+    // Refresh's own guard: a page's beforeunload listener would otherwise raise the browser's
+    // "Leave site?" dialog, which script cannot answer. Neutralised in the current document
+    // just before chrome.tabs.reload — see lib/alert-dialog.js suppressUnloadConfirm.
+    case "suppressUnloadConfirm":
+      return WebautomatorAlerts.suppressUnloadConfirm(message.tabId);
     case "persistPlayDataSources":
       return persistPlayDataSourcesMessage(message);
     case "readDataSourceCell":

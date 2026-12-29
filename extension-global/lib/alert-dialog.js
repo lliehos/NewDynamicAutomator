@@ -175,15 +175,62 @@ async function disarmAlertDialog(tabId) {
   }
 }
 
+/**
+ * Suppress the page's own `beforeunload` guard in every frame of a tab.
+ *
+ * A Refresh action built on `chrome.tabs.reload` still raises the browser's native
+ * "Leave site?" dialog when the page installed a beforeunload handler. A page cannot answer its
+ * own dialog from script once it is open, so the guard is neutralised in the CURRENT document
+ * right before the reload starts (the override is discarded when the new document replaces it).
+ *
+ * This is deliberately one-way and temporary: it does not touch alert/confirm overrides used by
+ * AlertAccept, and it is only called by the engine immediately before a Refresh action.
+ */
+async function suppressUnloadConfirm(tabId) {
+  const id = Number(tabId);
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: id, allFrames: true },
+      world: "MAIN",
+      // Returning true from onbeforeunload triggers the confirmation dialog; returning null or
+      // undefined lets the navigation proceed. Removing the handler and overriding the setter
+      // covers both "onbeforeunload = fn" and "addEventListener('beforeunload', fn)" pages.
+      func: () => {
+        const guard = (e) => {
+          // A listener still attached by the page may run before ours; stopping propagation in the
+          // capture phase makes ours the last word. Returning undefined does NOT cancel unload, so
+          // the page is guaranteed to leave without a dialog.
+          if (e) {
+            e.stopImmediatePropagation && e.stopImmediatePropagation();
+            e.stopPropagation && e.stopPropagation();
+            try { e.preventDefault = () => {}; } catch { /* frozen event */ }
+          }
+        };
+        // Be the first listener to run, and the only one that decides: a capture-phase
+        // beforeunload listener swallowing the event before delegated handlers can cancel it.
+        try { window.addEventListener("beforeunload", guard, { capture: true, once: true }); } catch { /* ignore */ }
+        // And make sure the legacy property can no longer return a truthy value.
+        try { Object.defineProperty(window, "onbeforeunload", { configurable: true, get: () => null, set: () => {} }); } catch { /* ignore */ }
+      }
+    });
+    return { ok: true };
+  } catch (err) {
+    // A tab without a scriptable document (chrome://, PDF viewer, discarded tab) has no page
+    // beforeunload guard to suppress — the reload itself will tell the caller if it fails.
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
 /** Drop all arming state — used on stop, extension reload and tab close. */
 function clearAllAlertArming() {
   alertArming.clear();
 }
 
-globalThis.WebautomatorAlerts = {
+ globalThis.WebautomatorAlerts = {
   armAlertDialog,
   setAlertAnswer,
   readAlertResult,
   disarmAlertDialog,
-  clearAllAlertArming
+  clearAllAlertArming,
+  suppressUnloadConfirm
 };
