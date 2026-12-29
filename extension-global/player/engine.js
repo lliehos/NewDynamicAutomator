@@ -2244,6 +2244,7 @@ async function stopPlay(reason) {
   // NOT `tid` — that is the TASK id. This clears a stamp on the play TAB, so capture the tab
   // before the storage write above nulls playTabId.
   await clearAllPlayPageModes();
+  await clearAllPlayHighlightsForTabs();
   await finalizePlayTabs();
   return getPlayStatus();
 }
@@ -3214,8 +3215,17 @@ async function runPlayLoop(tabId, graph, steps, iterations, options) {
       }
     }
     await clearAllPlayPageModes();
+    await clearAllPlayHighlightsForTabs();
     await finalizePlayTabs();
   }
+}
+
+/** Full-tab highlight sweep for every tab the run touched, once, when a run ends. */
+async function clearAllPlayHighlightsForTabs() {
+  const ids = new Set();
+  if (playTabId != null) ids.add(playTabId);
+  for (const entry of playTabs.values()) ids.add(entry.id);
+  for (const id of ids) await clearTabPlayHighlights(id);
 }
 
 function resolvePlayEntryId(graph, opts = {}) {
@@ -8515,12 +8525,16 @@ function normalizeHop(hop) {
 async function resolveFramePath(tabId, framePath) {
   if (!framePath || framePath.length === 0) return 0;
 
+  // Snapshot the frame list ONCE for the whole chain: previously getAllFrames was called per hop
+  // (one round trip for every level of nesting), which on a many-layered iframe page was the most
+  // expensive part of every step. A single snapshot is enough to walk every hop — the picks come
+  // from the same tab state, and a stale frame id is rejected by the next executeScript anyway.
+  const frames = await chrome.webNavigation.getAllFrames({ tabId });
+  if (!frames) throw new Error("لیست فریم‌ها در دسترس نیست.");
+
   let currentFrameId = 0;
 
   for (const hop of framePath) {
-    const frames = await chrome.webNavigation.getAllFrames({ tabId });
-    if (!frames) throw new Error("لیست فریم‌ها در دسترس نیست.");
-
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [currentFrameId] },
       func: matchChildIframe,
@@ -8552,24 +8566,48 @@ async function resolveFramePath(tabId, framePath) {
   return currentFrameId;
 }
 
+const _PLAY_HIGHLIGHT_SWEEP = () => {
+  try {
+    // The marked node is the PAGE'S OWN element, not an overlay we created — removing it would
+    // delete the user's markup. Undo the outline we set and drop the marker class instead.
+    document.querySelectorAll(".da-play-hl").forEach((n) => {
+      n.style.removeProperty("outline");
+      n.style.removeProperty("outline-offset");
+      n.classList.remove("da-play-hl");
+    });
+    // Sweep any leftover overlay from an older build so a page is never left with a stray box.
+    document.querySelectorAll("#da-play-hl").forEach((n) => n.remove());
+  } catch { /* ignore */ }
+};
+
+/**
+ * Clear the play highlight in ONE frame (default: the top document).
+ *
+ * `executeInFrameWithWait` used to run this with `allFrames: true` before EVERY step, which on a
+ * page with many/nested iframes meant sweeping every frame for a step that only touches one. The
+ * next step's `highlightTarget` inside the target frame clears its own predecessor anyway, so the
+ * per-step sweep only has to cover the frame about to be used. The whole tab is swept once when a
+ * run ends (`clearTabPlayHighlights`).
+ */
+async function clearFramePlayHighlights(tabId, frameId = 0) {
+  if (!tabId) return;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [frameId] },
+      func: _PLAY_HIGHLIGHT_SWEEP
+    });
+  } catch {
+    /* ignore — tab may not allow scripting */
+  }
+}
+
+/** Full-tab sweep: every frame, for the end of a run / lost frames. */
 async function clearTabPlayHighlights(tabId) {
   if (!tabId) return;
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
-      func: () => {
-        try {
-          // The marked node is the PAGE'S OWN element, not an overlay we created — removing it would
-          // delete the user's markup. Undo the outline we set and drop the marker class instead.
-          document.querySelectorAll(".da-play-hl").forEach((n) => {
-            n.style.removeProperty("outline");
-            n.style.removeProperty("outline-offset");
-            n.classList.remove("da-play-hl");
-          });
-          // Sweep any leftover overlay from an older build so a page is never left with a stray box.
-          document.querySelectorAll("#da-play-hl").forEach((n) => n.remove());
-        } catch { /* ignore */ }
-      }
+      func: _PLAY_HIGHLIGHT_SWEEP
     });
   } catch {
     /* ignore — tab may not allow scripting */
@@ -8578,8 +8616,8 @@ async function clearTabPlayHighlights(tabId) {
 
 async function executeInFrame(tabId, frameId, payload) {
   try {
-    // No highlight sweep here: executeInFrameWithWait — the only caller — has just done it, and it
-    // is an all-frames injection, so doing it twice doubled the cost of every single step.
+    // No highlight sweep here: executeInFrameWithWait — the only caller — has just done it on the
+    // target frame, so doing it twice would double the cost of every single step.
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
       func: playExecuteInjected,
@@ -8608,8 +8646,11 @@ function isRetryableElementMiss(result) {
  */
 async function executeInFrameWithWait(tabId, framePath, payload, waitTimeoutMs) {
   const deadline = Date.now() + Math.max(0, Number(waitTimeoutMs) || 0);
-  await clearTabPlayHighlights(tabId);
+  // Clear the previous highlight only on the frame this step is about to touch (top frame when no
+  // frame chain is given). Previously this swept allFrames:true on every step.
+  await clearFramePlayHighlights(tabId, 0);
   let last = null;
+  let lastFrameId = null;
   for (;;) {
     let frameId;
     try {
@@ -8619,6 +8660,12 @@ async function executeInFrameWithWait(tabId, framePath, payload, waitTimeoutMs) 
       if (Date.now() >= deadline) return last;
       await sleep(ELEMENT_WAIT_POLL_MS);
       continue;
+    }
+    // First time this frame is reached in this step, clear its previous highlight too (the sweep
+    // above covered the top document; a nested frame may have been the last step's target).
+    if (frameId !== lastFrameId) {
+      await clearFramePlayHighlights(tabId, frameId);
+      lastFrameId = frameId;
     }
     last = await executeInFrame(tabId, frameId, { ...payload, waitTimeoutMs: 0 });
     if (!last || last.ok || !isRetryableElementMiss(last)) return last;
